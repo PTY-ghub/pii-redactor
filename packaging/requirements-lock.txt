@@ -1,0 +1,25 @@
+# Exact runtime + PyInstaller lockfile for reproducible Windows x64 builds (Python 3.10.11).
+# Runtime versions match the verified E2E baseline in .venv; dev-only tools are excluded.
+coloredlogs==15.0.1
+flatbuffers==26.12.11
+humanfriendly==10.1
+mpmath==1.3.0
+numpy==2.1.3
+onnxruntime==1.23.2
+opencv-python-headless==4.11.0.86
+packaging==26.4
+pillow==11.3.0
+pillow_heif==0.22.0
+protobuf==7.37.0
+pyclipper==1.4.0
+PyMuPDF==1.25.5
+PySide6_Essentials==6.8.3
+PyYAML==6.0.4
+rapidocr-onnxruntime==1.4.4
+shapely==2.1.2
+shiboken6==6.8.3
+six==1.17.0
+sympy==1.14.0
+tqdm==4.70.1
+zxing-cpp==2.3.0
+pyinstaller==6.11.1
