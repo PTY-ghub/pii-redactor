@@ -232,3 +232,28 @@ def test_allocate_batch_output_dir_uses_custom_output_dir(tmp_path: Path) -> Non
     assert batch_dir.parent == custom_out
     assert batch_dir.is_dir()
     assert not (data_dir / "output").exists()
+
+
+def test_glass_opacity_persisted_and_clamped(tmp_path: Path) -> None:
+    from pii_redactor.user_settings import (
+        DEFAULT_GLASS_OPACITY,
+        MAX_GLASS_OPACITY,
+        MIN_GLASS_OPACITY,
+        UserSettings,
+        clamp_glass_opacity,
+        load_user_settings,
+        save_user_settings,
+    )
+
+    assert clamp_glass_opacity(10) == MIN_GLASS_OPACITY
+    assert clamp_glass_opacity(200) == MAX_GLASS_OPACITY
+    assert clamp_glass_opacity("bad") == DEFAULT_GLASS_OPACITY
+    assert clamp_glass_opacity(True) == DEFAULT_GLASS_OPACITY
+
+    data_dir = tmp_path / "data"
+    out_dir = data_dir / "output"
+    save_user_settings(data_dir, UserSettings(output_dir=out_dir, glass_opacity=56))
+    loaded, fb = load_user_settings(data_dir, out_dir)
+    assert fb is False
+    assert loaded.glass_opacity == 56
+    assert loaded.dock_edge == "right"

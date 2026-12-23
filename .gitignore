@@ -8,6 +8,7 @@ failed/
 logs/
 config/custom_words.txt
 config/allowlist.txt
+settings.json
 *.pdf
 *.png
 !assets/app_icon_c.png

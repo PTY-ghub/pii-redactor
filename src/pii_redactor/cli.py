@@ -80,12 +80,45 @@ def _run_internal_gui_probe() -> int:
         return 1
 
     _app = QGuiApplication([])
-    from pii_redactor.gui.icons import build_app_logo_icon
+    from PySide6.QtCore import QUrl
+    from PySide6.QtQml import QQmlApplicationEngine
+    from PySide6.QtQuick import QQuickWindow, QSGRendererInterface
+    from PySide6.QtQuickControls2 import QQuickStyle
+
+    from pii_redactor.gui.app import OfflineNetworkAccessManagerFactory, resolve_qml_dir
+    from pii_redactor.gui.icons import AppIconImageProvider, build_app_logo_icon
 
     pm = build_app_logo_icon().pixmap(32, 32)
     if pm.isNull() or pm.width() != 32:
         print("[失败] 应用 Logo 图标渲染失败", file=sys.stderr)
         return 1
+
+    QQuickWindow.setGraphicsApi(QSGRendererInterface.GraphicsApi.Software)
+    QQuickStyle.setStyle("Basic")
+    qml_main = resolve_qml_dir() / "MainWindow.qml"
+    if not qml_main.is_file():
+        print(f"[失败] 缺少 QML 视图文件: {qml_main}", file=sys.stderr)
+        return 1
+
+    engine = QQmlApplicationEngine()
+    factory = OfflineNetworkAccessManagerFactory()
+    engine.setNetworkAccessManagerFactory(factory)
+    engine.addImageProvider("app-icon", AppIconImageProvider())
+    qml_warnings: list[str] = []
+    engine.warnings.connect(lambda ws: qml_warnings.extend(w.toString() for w in ws))
+    engine.load(QUrl.fromLocalFile(str(qml_main)))
+    roots = engine.rootObjects()
+    if not roots or qml_warnings:
+        print(
+            f"[失败] QML 视图加载失败 (roots={len(roots)}, warnings={qml_warnings})",
+            file=sys.stderr,
+        )
+        return 1
+    for obj in roots:
+        if isinstance(obj, QQuickWindow):
+            obj.close()
+    engine.clearComponentCache()
+    del engine
 
     if is_frozen():
         icon_png = resolve_app_dir() / "assets" / "app_icon_c.png"

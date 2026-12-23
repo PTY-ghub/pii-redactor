@@ -14,8 +14,17 @@ from pathlib import Path
 from types import TracebackType
 from typing import Any
 
-from PySide6.QtCore import QAbstractNativeEventFilter, QByteArray, QObject, QTimer, Signal
-from PySide6.QtNetwork import QLocalServer, QLocalSocket
+from PySide6.QtCore import QAbstractNativeEventFilter, QByteArray, QObject, QTimer, QUrl, Signal
+from PySide6.QtNetwork import (
+    QLocalServer,
+    QLocalSocket,
+    QNetworkAccessManager,
+    QNetworkReply,
+    QNetworkRequest,
+)
+from PySide6.QtQml import QQmlApplicationEngine, QQmlComponent, QQmlNetworkAccessManagerFactory
+from PySide6.QtQuick import QQuickWindow
+from PySide6.QtQuickControls2 import QQuickStyle
 from PySide6.QtWidgets import QApplication
 
 from pii_redactor.config import PolicyConfig, check_models_fast, ensure_runtime_dirs
@@ -500,6 +509,38 @@ def set_autostart_enabled(
         return False
 
 
+def resolve_qml_dir() -> Path:
+    """Resolve QML view directory in both frozen (_MEIPASS) and development environments."""
+    if is_frozen():
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            return Path(meipass) / "pii_redactor" / "gui" / "qml"
+    return Path(__file__).resolve().parent / "qml"
+
+
+class _OfflineNetworkAccessManager(QNetworkAccessManager):
+    """Hard-offline QNAM blocking all schemes outside file:/qrc:/image:."""
+
+    def createRequest(  # type: ignore[override]
+        self,
+        op: QNetworkAccessManager.Operation,
+        request: QNetworkRequest,
+        outgoingData: Any = None,
+    ) -> QNetworkReply:
+        scheme = request.url().scheme().lower()
+        if scheme not in ("file", "qrc", "image"):
+            blocked_req = QNetworkRequest(QUrl())
+            return super().createRequest(op, blocked_req, outgoingData)
+        return super().createRequest(op, request, outgoingData)
+
+
+class OfflineNetworkAccessManagerFactory(QQmlNetworkAccessManagerFactory):
+    """QQmlNetworkAccessManagerFactory enforcing 100% offline QML execution."""
+
+    def create(self, parent: QObject) -> QNetworkAccessManager:
+        return _OfflineNetworkAccessManager(parent)
+
+
 def run_gui(
     root: Path,
     initial_paths: list[Path] | None = None,
@@ -550,7 +591,7 @@ def run_gui(
         app = QApplication(sys.argv[:1])
     app.setApplicationName("PII 离线脱敏")
     app.setWindowIcon(build_app_logo_icon())
-    app.setStyleSheet(build_workbench_stylesheet())
+    app.setStyleSheet(build_workbench_stylesheet(user_settings.glass_opacity))
     if os.environ.get("QT_QPA_PLATFORM", "").lower() != "offscreen":
         app.setQuitOnLastWindowClosed(False)
 
@@ -622,33 +663,201 @@ def run_gui(
             )
             return 1
 
-        from pii_redactor.gui.main_window import MainWindow
+        from pii_redactor.gui.bridge import (
+            EdgeIslandController,
+            SettingsVaultBridge,
+            WorkbenchController,
+        )
+        from pii_redactor.gui.icons import AppIconImageProvider
+        from pii_redactor.gui.queue_model import QueueThumbImageProvider
+        from pii_redactor.gui.win11_glass import (
+            Win11GlassWindowFilter,
+            apply_qquick_win11_backdrop,
+            probe_rhi_or_fallback,
+        )
 
-        window = MainWindow(
-            root=runtime_paths.data_dir,
+        os.environ.setdefault("QML_DISABLE_DISK_CACHE", "1")
+        dwm_supported, _gpu_active = probe_rhi_or_fallback()
+        QQuickStyle.setStyle("Basic")
+
+        workbench = WorkbenchController(
+            runtime_paths=runtime_paths,
             model_paths=model_paths,
             cfg=PolicyConfig(),
+            user_settings=user_settings,
             pipe=pipe,
             event_logger=event_logger,
-            runtime_paths=runtime_paths,
-            user_settings=user_settings,
             output_dir_fallback=output_dir_fallback,
+            dwm_active=dwm_supported,
         )
+        settings_vault = SettingsVaultBridge(workbench)
+        island_controller = EdgeIslandController(workbench)
+
+        engine_inst = QQmlApplicationEngine()
+        engine_ref: list[QQmlApplicationEngine | None] = [engine_inst]
+        offline_factory = OfflineNetworkAccessManagerFactory()
+        engine_inst.setNetworkAccessManagerFactory(offline_factory)
+        thumb_provider = QueueThumbImageProvider(workbench.queue_model)
+        icon_provider = AppIconImageProvider()
+        engine_inst.addImageProvider("queue-thumb", thumb_provider)
+        engine_inst.addImageProvider("app-icon", icon_provider)
+
+        ctx = engine_inst.rootContext()
+        ctx.setContextProperty("workbench", workbench)
+        ctx.setContextProperty("settingsVault", settings_vault)
+        ctx.setContextProperty("islandController", island_controller)
+        settings_vault.set_gc_callback(
+            lambda: engine_ref[0].collectGarbage() if engine_ref[0] is not None else None
+        )
+        app.applicationStateChanged.connect(settings_vault.on_application_state_changed)
+
+        glass_filter = Win11GlassWindowFilter()
+        app.installNativeEventFilter(glass_filter)
+        qml_dir = resolve_qml_dir()
+
+        windows: dict[str, QQuickWindow | None] = {
+            "main": None,
+            "settings": None,
+            "island": None,
+        }
+        components: list[QQmlComponent] = []
+
+        def _register_glass_window(
+            win: QQuickWindow,
+            titlebar_h: int,
+            exclude_rects: list[tuple[float, float, float, float]],
+        ) -> None:
+            _ = (titlebar_h, exclude_rects)
+            # Option A: pure DirectComposition crystal translucency (no opaque DWM grey veil)
+            dwm_ok = apply_qquick_win11_backdrop(win, acrylic=False)
+            workbench.dwmActive = dwm_ok
+
+        def _create_lazy_window(key: str, filename: str) -> QQuickWindow | None:
+            existing = windows.get(key)
+            if existing is not None:
+                return existing
+            cur_engine = engine_ref[0]
+            if cur_engine is None:
+                return None
+            comp = QQmlComponent(cur_engine, QUrl.fromLocalFile(str(qml_dir / filename)))
+            components.append(comp)
+            obj = comp.create()
+            if not isinstance(obj, QQuickWindow):
+                event_logger.log_event("qml_load_failed", error_code="ERR_RUNTIME")
+                return None
+            obj.sceneGraphError.connect(lambda *_a: workbench.set_dwm_active(False))
+            windows[key] = obj
+            return obj
+
+        def _show_main() -> None:
+            island_w = windows.get("island")
+            if island_w is not None:
+                island_w.hide()
+            main_w = _create_lazy_window("main", "MainWindow.qml")
+            if main_w is None:
+                return
+            first_show = not main_w.isVisible()
+            main_w.show()
+            main_w.raise_()
+            main_w.requestActivate()
+            if first_show:
+                _register_glass_window(main_w, 48, [(296.0, 0.0, 160.0, 48.0)])
+
+        def _show_settings() -> None:
+            dlg_w = _create_lazy_window("settings", "SettingsDialog.qml")
+            if dlg_w is None:
+                return
+            first_show = not dlg_w.isVisible()
+            dlg_w.show()
+            dlg_w.raise_()
+            dlg_w.requestActivate()
+            if first_show:
+                _register_glass_window(dlg_w, 48, [(400.0, 0.0, 56.0, 48.0)])
+
+        def _dock_to_island() -> None:
+            main_w = windows.get("main")
+            if main_w is not None:
+                main_w.hide()
+            island_w = _create_lazy_window("island", "EdgeIslandWindow.qml")
+            if island_w is None:
+                return
+            # NEVER apply Win11 DWM Acrylic to EdgeIslandWindow
+            island_controller.snapWindowToEdge(island_w)
+            island_w.show()
+
+        hidden_before_capture: dict[str, bool] = {}
+
+        def _before_capture() -> None:
+            hidden_before_capture.clear()
+            for key in ("main", "settings", "island"):
+                w_obj = windows.get(key)
+                was_vis = bool(w_obj is not None and w_obj.isVisible())
+                hidden_before_capture[key] = was_vis
+                if w_obj is not None and was_vis:
+                    w_obj.hide()
+
+        def _after_capture() -> None:
+            for key in ("island", "main", "settings"):
+                w_obj = windows.get(key)
+                if hidden_before_capture.get(key) and w_obj is not None:
+                    w_obj.show()
+
+        teardown_done = {"flag": False}
+
+        def _safe_teardown(_skip_prompt: bool, wait_workers: bool) -> None:
+            if teardown_done["flag"]:
+                return
+            teardown_done["flag"] = True
+            # 1. Close all QQuickWindows & unregister native filter
+            for key, win_obj in list(windows.items()):
+                if win_obj is not None:
+                    try:
+                        glass_filter.unregister_window(int(win_obj.winId()))
+                        win_obj.close()
+                    except RuntimeError:
+                        pass
+                    windows[key] = None
+            # 2. Explicitly destroy QQmlApplicationEngine BEFORE stopping pool & controllers
+            cur_engine = engine_ref[0]
+            if cur_engine is not None:
+                try:
+                    cur_engine.clearComponentCache()
+                except RuntimeError:
+                    pass
+                engine_ref[0] = None
+            components.clear()
+            app.processEvents()
+            # 3. Stop worker pool, hotkey, tray, pipe
+            workbench.shutdown_backend(wait_workers=wait_workers)
+            app.removeNativeEventFilter(glass_filter)
+            app.quit()
+
+        workbench.set_capture_visibility_hooks(
+            before_capture=_before_capture,
+            after_capture=_after_capture,
+        )
+        workbench.set_teardown_callback(_safe_teardown)
+        workbench.openSettingsRequested.connect(_show_settings)
+        workbench.dockToIslandRequested.connect(_dock_to_island)
+        workbench.restoreMainWindowRequested.connect(_show_main)
+
         session_filter = WindowsSessionEndFilter(
-            lambda: window.force_quit(skip_prompt=True, wait_workers=False)
+            lambda: _safe_teardown(True, False)
         )
         app.installNativeEventFilter(session_filter)
 
         if start_minimized and not paths_to_send:
-            window.dock_to_island()
+            _dock_to_island()
         else:
-            window.show()
+            _show_main()
         if paths_to_send:
-            window.enqueue_dropped_paths(paths_to_send)
+            workbench.enqueue_dropped_paths(paths_to_send)
 
         # Release StartupLock only after Qt event loop starts pumping pipe events
         QTimer.singleShot(0, startup_mutex.release)
-        return int(app.exec())
+        rc = int(app.exec())
+        _safe_teardown(True, False)
+        return rc
     finally:
         startup_mutex.release()
         if session_filter is not None:

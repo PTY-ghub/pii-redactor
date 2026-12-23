@@ -11,12 +11,28 @@ from typing import Literal, cast
 
 DockEdge = Literal["right", "left", "top"]
 RedactionMode = Literal["auto", "standard", "chat"]
+GlassTheme = Literal["clear", "sky_blue"]
 
 SETTINGS_SCHEMA_VERSION = 1
+DEFAULT_GLASS_OPACITY = 72
+DEFAULT_GLASS_THEME: GlassTheme = "clear"
+DEFAULT_CAPTURE_HOTKEY = "Ctrl+Shift+A"
+MIN_GLASS_OPACITY = 48
+MAX_GLASS_OPACITY = 92
 _VALID_MODES: frozenset[str] = frozenset({"auto", "standard", "chat"})
 _VALID_DOCK_EDGES: frozenset[str] = frozenset({"right", "left", "top"})
+_VALID_GLASS_THEMES: frozenset[str] = frozenset({"clear", "sky_blue"})
 _PROTECTED_DATA_SUBDIRS: tuple[str, ...] = ("logs", "failed", "archive", "config", "inbox")
 _PROTECTED_DEV_SUBDIRS: tuple[str, ...] = ("models", "assets")
+
+
+def clamp_glass_opacity(value: object) -> int:
+    """Clamp persisted glass opacity percentage into [48, 92], defaulting to 72."""
+    if isinstance(value, bool):
+        return DEFAULT_GLASS_OPACITY
+    if isinstance(value, (int, float)):
+        return max(MIN_GLASS_OPACITY, min(MAX_GLASS_OPACITY, int(round(value))))
+    return DEFAULT_GLASS_OPACITY
 
 
 @dataclass(frozen=True)
@@ -26,6 +42,9 @@ class UserSettings:
     output_dir: Path
     mode: RedactionMode = "auto"
     dock_edge: DockEdge = "right"
+    glass_opacity: int = DEFAULT_GLASS_OPACITY
+    glass_theme: GlassTheme = DEFAULT_GLASS_THEME
+    capture_hotkey: str = DEFAULT_CAPTURE_HOTKEY
 
 
 def _is_same_or_child(candidate: Path, base: Path) -> bool:
@@ -187,6 +206,19 @@ def load_user_settings(
         if isinstance(raw_edge, str) and raw_edge in _VALID_DOCK_EDGES
         else "right"
     )
+    glass_opacity = clamp_glass_opacity(raw.get("glass_opacity"))
+    raw_theme = raw.get("glass_theme")
+    glass_theme: GlassTheme = (
+        cast(GlassTheme, raw_theme)
+        if isinstance(raw_theme, str) and raw_theme in _VALID_GLASS_THEMES
+        else DEFAULT_GLASS_THEME
+    )
+    raw_hotkey = raw.get("capture_hotkey")
+    capture_hotkey = (
+        raw_hotkey.strip()
+        if isinstance(raw_hotkey, str) and "+" in raw_hotkey and len(raw_hotkey.strip()) <= 32
+        else DEFAULT_CAPTURE_HOTKEY
+    )
 
     output_dir = default_out
     fallback_triggered = False
@@ -208,7 +240,17 @@ def load_user_settings(
                 else:
                     fallback_triggered = True
 
-    return UserSettings(output_dir=output_dir, mode=mode, dock_edge=dock_edge), fallback_triggered
+    return (
+        UserSettings(
+            output_dir=output_dir,
+            mode=mode,
+            dock_edge=dock_edge,
+            glass_opacity=glass_opacity,
+            glass_theme=glass_theme,
+            capture_hotkey=capture_hotkey,
+        ),
+        fallback_triggered,
+    )
 
 
 def save_user_settings(data_dir: Path, settings: UserSettings) -> None:
@@ -221,6 +263,9 @@ def save_user_settings(data_dir: Path, settings: UserSettings) -> None:
         "output_dir": str(settings.output_dir),
         "mode": settings.mode,
         "dock_edge": settings.dock_edge,
+        "glass_opacity": clamp_glass_opacity(settings.glass_opacity),
+        "glass_theme": settings.glass_theme,
+        "capture_hotkey": settings.capture_hotkey,
     }
     try:
         serialized = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"

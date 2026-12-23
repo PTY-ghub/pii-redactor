@@ -96,9 +96,10 @@ def _collect_vcpp_binaries() -> list[tuple[str, str]]:
     return found
 
 
-def _collect_qt_plugins() -> list[tuple[str, str]]:
-    """Explicitly collect PySide6 platforms (qwindows + qoffscreen) and imageformats plugins."""
-    plugins_root = Path(PySide6.__file__).resolve().parent / "plugins"
+def _collect_qt_plugins() -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+    """Explicitly collect PySide6 platforms, imageformats, and pruned Basic QML runtime."""
+    pyside_root = Path(PySide6.__file__).resolve().parent
+    plugins_root = pyside_root / "plugins"
     binaries: list[tuple[str, str]] = []
     for rel in ("platforms/qwindows.dll", "platforms/qoffscreen.dll"):
         src = plugins_root / rel
@@ -112,7 +113,66 @@ def _collect_qt_plugins() -> list[tuple[str, str]]:
         for dll in sorted(img_dir.glob("*.dll")):
             if dll.name.lower() in keep_imageformats:
                 binaries.append((str(dll), "PySide6/plugins/imageformats"))
-    return binaries
+
+    qml_root = pyside_root / "qml"
+    datas: list[tuple[str, str]] = []
+    needed_qml_dirs = (
+        "QtQml",
+        "QtQuick",
+        "QtQuick/Controls/Basic",
+        "QtQuick/Layouts",
+        "QtQuick/Window",
+        "QtQuick/Templates",
+    )
+    skip_qml_prefixes = (
+        "qtquick/controls/material",
+        "qtquick/controls/universal",
+        "qtquick/controls/fusion",
+        "qtquick/controls/imagine",
+        "qtquick/controls/fluentwinui3",
+        "qtquick/controls/windows",
+        "qtquick/virtualkeyboard",
+        "qtquick/dialogs",
+        "qtquick/particles",
+        "qtquick/tooling",
+        "qtquick/effects",
+        "qtquick/shapes",
+        "qtquick/localstorage",
+        "qtquick/pdf",
+        "qtquick/scene2d",
+        "qtquick/scene3d",
+        "qtquick/vectorimage",
+        "qtquick/timeline",
+    )
+    seen_files: set[Path] = set()
+    for rel_dir in needed_qml_dirs:
+        d = qml_root / rel_dir
+        if not d.is_dir():
+            continue
+        for f in d.rglob("*"):
+            if not f.is_file() or f in seen_files:
+                continue
+            rel = f.relative_to(qml_root).as_posix()
+            if any(rel.lower().startswith(p) for p in skip_qml_prefixes):
+                continue
+            seen_files.add(f)
+            dest_dir = f"PySide6/qml/{f.relative_to(qml_root).parent.as_posix()}"
+            if f.suffix.lower() == ".dll":
+                binaries.append((str(f), dest_dir))
+            else:
+                datas.append((str(f), dest_dir))
+
+    app_qml_src = PROJECT_ROOT / "src" / "pii_redactor" / "gui" / "qml"
+    for f in sorted(app_qml_src.rglob("*.qml")):
+        rel_parent = f.relative_to(app_qml_src).parent.as_posix()
+        dest_dir = (
+            "pii_redactor/gui/qml"
+            if rel_parent == "."
+            else f"pii_redactor/gui/qml/{rel_parent}"
+        )
+        datas.append((str(f), dest_dir))
+
+    return binaries, datas
 
 
 def _prune_analysis(analysis: Analysis) -> None:
@@ -128,6 +188,23 @@ def _prune_analysis(analysis: Analysis) -> None:
         "qsvg.dll",
         "qtga.dll",
         "qwbmp.dll",
+        "qt6quickeffects.dll",
+        "qt6quickwidgets.dll",
+        "qt6quickcontrols2material.dll",
+        "qt6quickcontrols2materialstyleimpl.dll",
+        "qt6quickcontrols2universal.dll",
+        "qt6quickcontrols2universalstyleimpl.dll",
+        "qt6quickcontrols2fusion.dll",
+        "qt6quickcontrols2fusionstyleimpl.dll",
+        "qt6quickcontrols2imagine.dll",
+        "qt6quickcontrols2imaginestyleimpl.dll",
+        "qt6quickcontrols2fluentwinui3styleimpl.dll",
+        "qt6quickcontrols2windowsstyleimpl.dll",
+        "qt6quickshapes.dll",
+        "qt6quickparticles.dll",
+        "qt6quickdialogs2.dll",
+        "qt6quickdialogs2quickimpl.dll",
+        "qt6quickdialogs2utils.dll",
     }
     drop_binary_prefixes = (
         "opencv_videoio_ffmpeg",
@@ -138,6 +215,19 @@ def _prune_analysis(analysis: Analysis) -> None:
         "pyside6/plugins/networkinformation/",
         "pyside6/plugins/generic/",
         "pyside6/plugins/iconengines/",
+        "pyside6/qml/qtquick/controls/material/",
+        "pyside6/qml/qtquick/controls/universal/",
+        "pyside6/qml/qtquick/controls/fusion/",
+        "pyside6/qml/qtquick/controls/imagine/",
+        "pyside6/qml/qtquick/controls/fluentwinui3/",
+        "pyside6/qml/qtquick/controls/windows/",
+        "pyside6/qml/qtquick/virtualkeyboard/",
+        "pyside6/qml/qtquick/dialogs/",
+        "pyside6/qml/qtquick/particles/",
+        "pyside6/qml/qtquick/tooling/",
+        "pyside6/qml/qtquick/effects/",
+        "pyside6/qml/qtquick/shapes/",
+        "pyside6/qml/qttest/",
     )
     duplicate_vcpp_names = {
         "msvcp140.dll",
@@ -166,6 +256,7 @@ def _prune_analysis(analysis: Analysis) -> None:
     keep_zh_translations = {
         "qt_zh_cn.qm",
         "qtbase_zh_cn.qm",
+        "qtdeclarative_zh_cn.qm",
         "qt_zh_tw.qm",
         "qtbase_zh_tw.qm",
     }
@@ -177,6 +268,8 @@ def _prune_analysis(analysis: Analysis) -> None:
             return False
         if dest_norm.startswith("pyside6/translations/") and name.endswith(".qm"):
             return name in keep_zh_translations
+        if any(dest_norm.startswith(prefix) for prefix in drop_binary_dirs):
+            return False
         return True
 
     analysis.binaries = [entry for entry in analysis.binaries if _keep_binary(entry)]
@@ -221,13 +314,10 @@ EXCLUDES = [
     "PySide6.Qt3DLogic",
     "PySide6.Qt3DAnimation",
     "PySide6.Qt3DExtras",
-    "PySide6.QtQml",
-    "PySide6.QtQuick",
+    "PySide6.QtQuickEffects",
     "PySide6.QtQuickWidgets",
-    "PySide6.QtQuickControls2",
     "PySide6.QtSvg",
     "PySide6.QtSvgWidgets",
-    "PySide6.QtOpenGL",
     "PySide6.QtOpenGLWidgets",
     "PySide6.QtSql",
     "PySide6.QtTest",
@@ -250,12 +340,14 @@ EXCLUDES = [
 
 HIDDEN_IMPORTS = [
     "pii_redactor.gui.app",
-    "pii_redactor.gui.main_window",
+    "pii_redactor.gui.win11_glass",
+    "pii_redactor.gui.bridge",
+    "pii_redactor.gui.bridge.workbench_controller",
+    "pii_redactor.gui.bridge.settings_vault_bridge",
+    "pii_redactor.gui.bridge.edge_island_controller",
     "pii_redactor.gui.icons",
     "pii_redactor.gui.theme",
-    "pii_redactor.gui.edge_island",
     "pii_redactor.gui.queue_model",
-    "pii_redactor.gui.settings_dialog",
     "pii_redactor.gui.vault_panel",
     "pii_redactor.gui.clipboard_bridge",
     "pii_redactor.gui.screen_capture",
@@ -267,15 +359,20 @@ HIDDEN_IMPORTS = [
     "cv2",
 ]
 
+_QT_BINARIES, _QT_DATAS = _collect_qt_plugins()
+
 COMMON_DATAS = [
-    (src, dst)
-    for src, dst in collect_data_files("rapidocr_onnxruntime")
-    if not src.lower().endswith(".onnx")
+    *_QT_DATAS,
+    *[
+        (src, dst)
+        for src, dst in collect_data_files("rapidocr_onnxruntime")
+        if not src.lower().endswith(".onnx")
+    ],
 ]
 
 COMMON_BINARIES = [
     *_collect_vcpp_binaries(),
-    *_collect_qt_plugins(),
+    *_QT_BINARIES,
 ]
 
 a_gui = Analysis(

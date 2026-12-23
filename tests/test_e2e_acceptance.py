@@ -335,10 +335,12 @@ def test_e2e_v11_multiprocess_clipboard_gui_and_private_working_set(
 
     from pii_redactor.core.pool import ElasticWorkerPool
     from pii_redactor.gui.app import GuiEventLogger
-    from pii_redactor.gui.main_window import MainWindow
+    from pii_redactor.gui.bridge import WorkbenchController
     from pii_redactor.gui.queue_model import QueueItem, build_file_drag_mime
+    from pii_redactor.paths import RuntimePaths
     from pii_redactor.router import commit_envelope, process_clipboard_png_bytes
     from pii_redactor.types import EntryMode, WorkerTask
+    from pii_redactor.user_settings import UserSettings
 
     _ = (block_network_sockets, qapp)
     samples, _ = generate_acceptance_corpus(tmp_path)
@@ -355,16 +357,17 @@ def test_e2e_v11_multiprocess_clipboard_gui_and_private_working_set(
     cfg = PolicyConfig(debounce_ms=0, max_workers=4, worker_idle_ttl_s=30.0)
     logger = AuditLogger(rt / "logs")
 
-    # 1. AC-5: MainWindow cold start <= 1.5 s (zero worker pre-spawn on init)
+    # 1. AC-5: WorkbenchController cold start <= 1.5 s (zero worker pre-spawn on init)
     t_win0 = time.perf_counter()
-    win = MainWindow(
-        root=rt,
+    rpaths = RuntimePaths(app_dir=rt, data_dir=rt, output_dir=rt / "output")
+    wb = WorkbenchController(
+        runtime_paths=rpaths,
         model_paths=model_paths,
         cfg=cfg,
-        vault_path=rt / "vault.dpapi",
+        user_settings=UserSettings(output_dir=rpaths.output_dir),
     )
     cold_start_s = time.perf_counter() - t_win0
-    win.close()
+    wb.shutdown_backend(wait_workers=False)
     assert cold_start_s <= 1.5, f"AC-5 GUI cold start {cold_start_s:.2f}s > 1.5s"
 
     # 2. AC-1 & AC-2: Clipboard in-memory path (zero %TEMP% write, zero metadata, zero thumb disk)

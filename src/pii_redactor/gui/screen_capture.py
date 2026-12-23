@@ -28,10 +28,74 @@ from pii_redactor.gui.clipboard_bridge import (
 
 _WM_HOTKEY = 0x0312
 _MOD_ALT = 0x0001
+_MOD_CONTROL = 0x0002
 _MOD_SHIFT = 0x0004
+_MOD_WIN = 0x0008
 _MOD_NOREPEAT = 0x4000
 _VK_A = 0x41
 _DEFAULT_HOTKEY_ID = 0x5049  # 'PI'
+DEFAULT_CAPTURE_HOTKEY = "Ctrl+Shift+A"
+
+_MOD_MAP: dict[str, tuple[int, str]] = {
+    "ctrl": (_MOD_CONTROL, "Ctrl"),
+    "control": (_MOD_CONTROL, "Ctrl"),
+    "alt": (_MOD_ALT, "Alt"),
+    "shift": (_MOD_SHIFT, "Shift"),
+    "win": (_MOD_WIN, "Win"),
+    "meta": (_MOD_WIN, "Win"),
+}
+
+
+def _parse_vk(token: str) -> tuple[int, str] | None:
+    t = token.strip().upper()
+    if len(t) == 1 and ("A" <= t <= "Z" or "0" <= t <= "9"):
+        return ord(t), t
+    if t.startswith("F") and t[1:].isdigit():
+        num = int(t[1:])
+        if 1 <= num <= 12:
+            return 0x70 + (num - 1), f"F{num}"
+    return None
+
+
+def parse_hotkey_spec(spec: str) -> tuple[int, int, str] | None:
+    """Parse hotkey string like 'Ctrl+Shift+A' into (win32_modifiers, vk, canonical_spec)."""
+    raw_parts = [p.strip() for p in spec.replace(" ", "").split("+") if p.strip()]
+    if len(raw_parts) < 2:
+        return None
+    mod_bits = 0
+    mod_order: list[str] = []
+    vk_pair: tuple[int, str] | None = None
+    for part in raw_parts:
+        low = part.lower()
+        if low in _MOD_MAP:
+            bit, canon = _MOD_MAP[low]
+            if not (mod_bits & bit):
+                mod_bits |= bit
+                mod_order.append(canon)
+        else:
+            if vk_pair is not None:
+                return None
+            vk_pair = _parse_vk(part)
+            if vk_pair is None:
+                return None
+    if mod_bits == 0 or vk_pair is None:
+        return None
+    ordered_mods = [m for m in ("Ctrl", "Alt", "Shift", "Win") if m in mod_order]
+    canonical = "+".join([*ordered_mods, vk_pair[1]])
+    return mod_bits | _MOD_NOREPEAT, vk_pair[0], canonical
+
+
+def normalize_hotkey_spec(spec: object) -> str:
+    """Normalize a hotkey string, falling back to DEFAULT_CAPTURE_HOTKEY if invalid."""
+    if not isinstance(spec, str):
+        return DEFAULT_CAPTURE_HOTKEY
+    parsed = parse_hotkey_spec(spec)
+    return parsed[2] if parsed is not None else DEFAULT_CAPTURE_HOTKEY
+
+
+def format_hotkey_display(spec: str) -> str:
+    """Format canonical hotkey spec for UI display (e.g. 'Ctrl + Shift + A')."""
+    return " + ".join(normalize_hotkey_spec(spec).split("+"))
 
 
 class _WinPOINT(ctypes.Structure):

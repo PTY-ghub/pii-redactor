@@ -3,16 +3,16 @@
 - 创建日期：2026-12-11
 - 定位：面向向 AI Agent 上传素材前进行本地预处理的全离线 Windows 个人敏感信息（PII）脱敏工具。
 - 开源协议：**GNU Affero General Public License v3.0（AGPL-3.0-only）**，详见 [LICENSE](LICENSE) 与 [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt)。
-- 主脱敏引擎：纯本地 Python 3.10.11 离线管线（`PyMuPDF` + `rapidocr-onnxruntime` + `OpenCV/FaceDetectorYN` + `zxing-cpp` + `pillow-heif` + `Pillow` + `PySide6-Essentials`），支持原生/扫描/混合 PDF 及 `JPG/JPEG/PNG/BMP/WebP/HEIC/HEIF/TIFF/TIF`，提供暖矿石紧凑桌面工作台、边缘悬浮岛、内置零留痕截屏即脱敏、密码锁加密词库与无头 CLI 双入口。
+- 主脱敏引擎：纯本地 Python 3.10.11 离线管线（`PyMuPDF` + `rapidocr-onnxruntime` + `OpenCV/FaceDetectorYN` + `zxing-cpp` + `pillow-heif` + `Pillow` + `PySide6-Essentials`），支持原生/扫描/混合 PDF 及 `JPG/JPEG/PNG/BMP/WebP/HEIC/HEIF/TIFF/TIF`，提供 **v1.3 Windows 11 清透冰玻（Clear Liquid Glass）Qt Quick / D3D11 桌面工作台**（实时 48%–92% 玻璃通透度调节 + Win11 原生 DWM Acrylic）、无白闪侧边/吸顶自适应悬浮岛（`QWindow.setMask` 跨进程点击穿透）、内置零留痕截屏即脱敏、密码锁加密词库与无头 CLI 双入口。
 - 人工复核补涂工具：[Stirling-Tools/Stirling-PDF](https://github.com/Stirling-Tools/Stirling-PDF) `v3.5.0` Windows 桌面版（仅用于 `output/_review_needed/` 高风险复核件人工补涂）。
 
-## 普通用户安装指南（Windows 10/11 x64 离线安装包 · v1.2）
+## 普通用户安装指南（Windows 10/11 x64 离线安装包 · v1.3）
 
 普通用户无需安装 Python 或配置虚拟环境，直接从 GitHub Releases 下载离线安装程序 `PII-Redactor-Setup-<version>-x64.exe` 与校验文件 `SHA256SUMS.txt`：
 
 1. **校验安装包完整性（推荐）**：
    ```powershell
-   Get-FileHash .\PII-Redactor-Setup-1.2.1-x64.exe -Algorithm SHA256
+   Get-FileHash .\PII-Redactor-Setup-1.3.0-x64.exe -Algorithm SHA256
    ```
    比对输出哈希与 `SHA256SUMS.txt` 一致后运行（正式版由 GitHub Actions 公开构建并附带 Build Provenance 溯源证明）。
 2. **Windows SmartScreen 提示说明**：
@@ -82,7 +82,7 @@ python -m venv .venv
 - `archive/`：`inbox/` 原件无损留存（与输出件共享同一 `run_tag`）；
 - `failed/`：加密 PDF、损坏图片、动画图或超 64 MP 图像的 Fail-Closed 隔离区。
 
-### 3. 桌面工作台与边缘悬浮岛（v1.2 · 统一入口）
+### 3. 桌面工作台与自适应悬浮岛（v1.3 · Clear Liquid Glass Qt Quick 统一入口）
 
 - **安装版用户**：直接双击桌面或开始菜单中的 **PII Redactor**（`pii-redactor.exe`），或在资源管理器中右键文件/文件夹选择 **「使用 PII Redactor 脱敏」**；
 - **源码开发态**：可在桌面创建统一快捷方式 **`PII脱敏工具.lnk`**（目标：`<项目根目录>\.venv\Scripts\pythonw.exe <项目根目录>\scripts\pii_drop.py`，起始位置：`<项目根目录>`，图标：`assets/pii-redactor.ico`，任务栏通过独立 Win32 `AppUserModelID` 同步显示图标 `C · 黑匣隐私快门`）：

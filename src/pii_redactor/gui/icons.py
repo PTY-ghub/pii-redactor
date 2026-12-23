@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt
+from PySide6.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtQuick import QQuickImageProvider
 
 from pii_redactor.paths import resolve_app_dir
 
@@ -11,32 +12,38 @@ _LOGO_SIZES: tuple[int, ...] = (16, 24, 32, 48, 64, 128, 256)
 
 
 def _render_logo_c_pixmap(size_px: int) -> QPixmap:
-    """Render finalized Logo C (`C · 黑匣字标`) on its canonical 36x36 geometric grid."""
+    """Render finalized v1.3 Logo 4 (Minimal Redacted Document) on canonical 64x64 grid."""
     pm = QPixmap(size_px, size_px)
     pm.fill(Qt.GlobalColor.transparent)
     painter = QPainter(pm)
     try:
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        scale = float(size_px) / 36.0
+        scale = float(size_px) / 64.0
         painter.scale(scale, scale)
 
-        # Carbon-black rounded baseplate (#161816, rx=10) + subtle inner stroke
-        base_rect = QRectF(0.375, 0.375, 35.25, 35.25)
-        painter.setBrush(QColor("#161816"))
-        inner_pen = QPen(QColor(255, 255, 255, 31))  # rgba(255,255,255,0.12)
-        inner_pen.setWidthF(0.75)
-        painter.setPen(inner_pen)
-        painter.drawRoundedRect(base_rect, 10.0, 10.0)
+        # Ice-white to sky-blue rounded baseplate with subtle sky-blue stroke
+        grad = QLinearGradient(8.0, 6.0, 56.0, 58.0)
+        grad.setColorAt(0.0, QColor("#FFFFFF"))
+        grad.setColorAt(1.0, QColor("#DCEEFF"))
+        painter.setBrush(grad)
+        border_pen = QPen(QColor("#93C5FD"))
+        border_pen.setWidthF(2.0 if size_px <= 32 else 1.5)
+        painter.setPen(border_pen)
+        painter.drawRoundedRect(QRectF(4.0, 4.0, 56.0, 56.0), 16.0, 16.0)
 
-        # Letter P warm-white (#FAF9F5) vertical stem + top arm
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor("#FAF9F5"))
-        painter.drawRoundedRect(QRectF(9.0, 8.0, 5.5, 20.0), 1.6, 1.6)
-        painter.drawRoundedRect(QRectF(16.5, 8.0, 10.5, 5.2), 2.6, 2.6)
+        # Top & bottom muted slate document lines
+        painter.setBrush(QColor(148, 163, 184, 158))
+        painter.drawRoundedRect(QRectF(15.5, 17.5, 22.0, 5.4), 2.7, 2.7)
+        painter.drawRoundedRect(QRectF(15.5, 41.8, 18.0, 5.4), 2.7, 2.7)
 
-        # Terracotta orange (#D94E18) solid redaction seal block
-        painter.setBrush(QColor("#D94E18"))
-        painter.drawRoundedRect(QRectF(16.5, 15.2, 10.5, 5.2), 1.6, 1.6)
+        # Center signature ice-blue solid redaction bar
+        painter.setBrush(QColor("#0A84FF"))
+        painter.drawRoundedRect(QRectF(15.5, 28.0, 33.0, 8.6), 4.3, 4.3)
+
+        # Bottom-right emerald verified safe dot
+        painter.setBrush(QColor("#10B981"))
+        painter.drawEllipse(QPointF(44.0, 44.5), 4.8, 4.8)
     finally:
         painter.end()
     return pm
@@ -279,5 +286,147 @@ def build_settings_icon(size_px: int = 16, color: str = "#383C38") -> QIcon:
     finally:
         painter.end()
     return QIcon(pm)
+
+
+def build_dock_island_icon(size_px: int = 16, color: str = "#334155") -> QIcon:
+    """Unified 1.7px stroke dock-to-edge-island vector icon."""
+    pm = QPixmap(size_px, size_px)
+    pm.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pm)
+    try:
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.scale(size_px / 24.0, size_px / 24.0)
+        painter.setPen(_make_stroke_pen(color, 1.8))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRoundedRect(QRectF(3.0, 4.0, 18.0, 16.0), 3.0, 3.0)
+        painter.drawLine(QPointF(15.0, 4.0), QPointF(15.0, 20.0))
+        painter.drawLine(QPointF(9.5, 9.0), QPointF(12.5, 12.0))
+        painter.drawLine(QPointF(12.5, 12.0), QPointF(9.5, 15.0))
+    finally:
+        painter.end()
+    return QIcon(pm)
+
+
+def build_minimize_icon(size_px: int = 16, color: str = "#334155") -> QIcon:
+    """Unified 1.7px stroke minimize vector icon."""
+    pm = QPixmap(size_px, size_px)
+    pm.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pm)
+    try:
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.scale(size_px / 24.0, size_px / 24.0)
+        painter.setPen(_make_stroke_pen(color, 1.9))
+        painter.drawLine(QPointF(6.0, 12.0), QPointF(18.0, 12.0))
+    finally:
+        painter.end()
+    return QIcon(pm)
+
+
+def build_close_icon(size_px: int = 16, color: str = "#334155") -> QIcon:
+    """Unified 1.7px stroke close vector icon."""
+    pm = QPixmap(size_px, size_px)
+    pm.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pm)
+    try:
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.scale(size_px / 24.0, size_px / 24.0)
+        painter.setPen(_make_stroke_pen(color, 1.9))
+        painter.drawLine(QPointF(7.0, 7.0), QPointF(17.0, 17.0))
+        painter.drawLine(QPointF(17.0, 7.0), QPointF(7.0, 17.0))
+    finally:
+        painter.end()
+    return QIcon(pm)
+
+
+def build_shield_check_icon(size_px: int = 24, color: str = "#0A84FF") -> QIcon:
+    """Minimal shield-check vector icon for the empty queue guide."""
+    pm = QPixmap(size_px, size_px)
+    pm.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pm)
+    try:
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.scale(size_px / 24.0, size_px / 24.0)
+        painter.setPen(_make_stroke_pen(color, 1.8))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        path = QPainterPath()
+        path.moveTo(12.0, 21.5)
+        path.cubicTo(17.5, 18.8, 19.5, 15.2, 19.5, 11.2)
+        path.lineTo(19.5, 5.5)
+        path.lineTo(12.0, 2.8)
+        path.lineTo(4.5, 5.5)
+        path.lineTo(4.5, 11.2)
+        path.cubicTo(4.5, 15.2, 6.5, 18.8, 12.0, 21.5)
+        painter.drawPath(path)
+        painter.drawLine(QPointF(9.0, 12.0), QPointF(11.2, 14.2))
+        painter.drawLine(QPointF(11.2, 14.2), QPointF(15.2, 9.8))
+    finally:
+        painter.end()
+    return QIcon(pm)
+
+
+class AppIconImageProvider(QQuickImageProvider):
+    """Main-thread zero-lock Pixmap provider exposing vector icons as image://app-icon/<name>."""
+
+    def __init__(self) -> None:
+        super().__init__(QQuickImageProvider.ImageType.Pixmap)
+
+    def requestPixmap(
+        self,
+        id: str,
+        size: QSize,
+        requestedSize: QSize,
+    ) -> QPixmap:
+        raw_name = id.split("?", 1)[0].strip().lower()
+        target_px = max(16, requestedSize.width() if requestedSize.width() > 0 else 24)
+        pm = self._render_icon_pixmap(raw_name, target_px)
+        if size is not None:
+            size.setWidth(pm.width())
+            size.setHeight(pm.height())
+        return pm
+
+    @staticmethod
+    def _render_icon_pixmap(name: str, px: int) -> QPixmap:
+        if name == "logo":
+            return build_app_logo_icon().pixmap(px, px)
+        if name == "drop":
+            return build_drop_files_icon(px, "#0A84FF").pixmap(px, px)
+        if name == "clipboard":
+            return build_clipboard_shield_icon(px, "#0A84FF").pixmap(px, px)
+        if name == "eye-masked":
+            return build_eye_icon(masked=True, size_px=px, color="#334155").pixmap(px, px)
+        if name == "eye-open":
+            return build_eye_icon(masked=False, size_px=px, color="#0A84FF").pixmap(px, px)
+        if name == "grip":
+            return build_grip_icon(px, "#64748B").pixmap(px, px)
+        if name == "lock":
+            return build_review_lock_icon(px, "#A15C00").pixmap(px, px)
+        if name == "lock-blue":
+            return build_review_lock_icon(px, "#0A84FF").pixmap(px, px)
+        if name == "clear":
+            return build_clear_list_icon(px, "#334155").pixmap(px, px)
+        if name == "copy-bundle":
+            return build_copy_bundle_icon(px, "#0E8A57").pixmap(px, px)
+        if name == "copy-bundle-white":
+            return build_copy_bundle_icon(px, "#FFFFFF").pixmap(px, px)
+        if name == "snip":
+            return build_snip_icon(px, "#0A84FF").pixmap(px, px)
+        if name == "settings":
+            return build_settings_icon(px, "#334155").pixmap(px, px)
+        if name == "dock":
+            return build_dock_island_icon(px, "#334155").pixmap(px, px)
+        if name == "minimize":
+            return build_minimize_icon(px, "#334155").pixmap(px, px)
+        if name == "close":
+            return build_close_icon(px, "#334155").pixmap(px, px)
+        if name == "close-white":
+            return build_close_icon(px, "#FFFFFF").pixmap(px, px)
+        if name == "shield-check":
+            return build_shield_check_icon(px, "#0A84FF").pixmap(px, px)
+        if name == "copy-bundle-muted":
+            return build_copy_bundle_icon(px, "#475569").pixmap(px, px)
+        fallback = QPixmap(px, px)
+        fallback.fill(Qt.GlobalColor.transparent)
+        return fallback
+
 
 
